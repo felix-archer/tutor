@@ -9,8 +9,9 @@
 body{margin:0;font-family:system-ui,sans-serif;background:#f4f5f7;height:100dvh;display:flex;flex-direction:column}
 header{padding:10px 14px;background:#fff;border-bottom:1px solid #ddd;display:flex;justify-content:space-between;align-items:center}
 header button{font-size:14px;padding:6px 10px}
-#settings{display:none;background:#fff;padding:12px;border-bottom:1px solid #ddd;overflow-y:auto;max-height:60dvh}
-#settings label{display:block;font-size:13px;margin-top:8px}
+#settings{display:none;background:#fff;padding:12px;border-bottom:1px solid #ddd;overflow-y:auto;max-height:65dvh}
+#settings h4{margin:14px 0 2px;font-size:14px;color:#2d7ff9}
+#settings label{display:block;font-size:13px;margin-top:6px}
 #settings input,#settings textarea{width:100%;padding:8px;font-size:14px;margin-top:3px}
 #chat{flex:1;overflow-y:auto;padding:12px}
 .msg{max-width:88%;padding:10px 12px;border-radius:12px;margin:8px 0;line-height:1.5;white-space:pre-wrap;word-break:break-word}
@@ -18,9 +19,12 @@ header button{font-size:14px;padding:6px 10px}
 .bot{background:#fff}
 .notes{font-size:13px;color:#666;margin-top:6px;border-top:1px dashed #ccc;padding-top:6px}
 .replay{font-size:12px;margin-top:4px;padding:3px 8px}
-#bottom{background:#fff;padding:12px;border-top:1px solid #ddd;padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+#bottom{background:#fff;padding:10px;border-top:1px solid #ddd;padding-bottom:calc(10px + env(safe-area-inset-bottom))}
 #status{text-align:center;font-size:13px;color:#666;margin-bottom:6px;min-height:18px}
-#talk{width:100%;padding:22px;font-size:18px;border:none;border-radius:14px;background:#2d7ff9;color:#fff;user-select:none;-webkit-user-select:none;touch-action:none}
+#inputRow{display:flex;gap:6px;margin-bottom:8px}
+#textIn{flex:1;padding:10px;font-size:16px}
+#sendBtn{padding:10px 14px;font-size:15px}
+#talk{width:100%;padding:20px;font-size:18px;border:none;border-radius:14px;background:#2d7ff9;color:#fff;user-select:none;-webkit-user-select:none;touch-action:none}
 #talk.rec{background:#e5484d}
 </style>
 </head>
@@ -31,42 +35,65 @@ header button{font-size:14px;padding:6px 10px}
 </header>
 
 <div id="settings">
-  <label>接口地址（默认硅基流动，换平台请改这里）
-    <input id="baseUrl" placeholder="https://api.siliconflow.cn/v1">
-  </label>
-  <label>API Key<input id="key" type="password" placeholder="sk-..."></label>
-  <label>大模型名称<input id="llmModel" placeholder="在平台控制台复制模型名"></label>
-  <label>语音合成模型<input id="ttsModel" placeholder="在平台控制台复制语音模型名"></label>
-  <label>音色<input id="voice" placeholder="在对应模型的音色列表中复制"></label>
-  <label>学习档案（告诉老师你的水平和目标）<textarea id="profile" rows="3" placeholder="例如：初学者，想学日常和工作中的地道英语"></textarea></label>
-  <button onclick="saveSettings()" style="margin-top:10px;padding:8px 14px">保存</button>
+  <h4>① 语音识别（听你说话）</h4>
+  <label>接口地址<input id="asrUrl" placeholder="例如 https://xxx/v1"></label>
+  <label>API Key<input id="asrKey" type="password"></label>
+  <label>模型名称<input id="asrModel"></label>
+
+  <h4>② 大模型（思考回复，选响应快的）</h4>
+  <label>接口地址<input id="llmUrl" placeholder="例如 https://xxx/v1"></label>
+  <label>API Key<input id="llmKey" type="password"></label>
+  <label>模型名称<input id="llmModel"></label>
+
+  <h4>③ 语音合成（老师说话）</h4>
+  <label>接口地址<input id="ttsUrl" placeholder="例如 https://xxx/v1"></label>
+  <label>API Key<input id="ttsKey" type="password"></label>
+  <label>模型名称<input id="ttsModel"></label>
+  <label>音色<input id="ttsVoice"></label>
+
+  <h4>学习档案</h4>
+  <label>告诉老师你的水平和目标<textarea id="profile" rows="3" placeholder="例如：初学者，想学日常和工作中的地道英语"></textarea></label>
+
+  <button onclick="saveSettings()" style="margin-top:12px;padding:8px 14px">保存</button>
 </div>
 
 <div id="chat"></div>
 
 <div id="bottom">
   <div id="status"></div>
+  <div id="inputRow">
+    <input id="textIn" placeholder="输入英文或中文，回车发送">
+    <button id="sendBtn" onclick="sendText()">发送</button>
+  </div>
   <button id="talk">按住说话</button>
 </div>
 
 <script>
-const DEFAULT_BASE = "https://api.siliconflow.cn/v1";
 const $ = id => document.getElementById(id);
 const chatEl = $("chat"), talkBtn = $("talk");
 
 let cfg = JSON.parse(localStorage.getItem("tutor_cfg") || "{}");
 let log = JSON.parse(localStorage.getItem("tutor_log") || "[]");
 let memory = localStorage.getItem("tutor_memory") || "";
-let busy = false, recording = false, rec = null, transcript = "";
-
-function baseUrl(){
-  return (cfg.baseUrl || DEFAULT_BASE).replace(/\/+$/, "");
-}
+let busy = false, pressing = false, recording = false;
+let mediaRec = null, mediaStream = null, chunks = [];
 
 function save(){
   localStorage.setItem("tutor_cfg", JSON.stringify(cfg));
   localStorage.setItem("tutor_log", JSON.stringify(log.slice(-60)));
   localStorage.setItem("tutor_memory", memory.slice(-2000));
+}
+
+function setStatus(t){ $("status").textContent = t; }
+
+function apiUrl(c, path){
+  return (c.url || "").replace(/\/+$/, "") + path;
+}
+
+function checkStep(c, name){
+  if(!c || !c.url || !c.key || !c.model){
+    throw new Error(name + "没有配置完整（需要接口地址、API Key、模型名称），请先到设置里填写");
+  }
 }
 
 function getSystem(){
@@ -77,6 +104,7 @@ Long-term memory about the learner: ${memory || "none yet"}
 Rules:
 - Keep each reply short (1-3 sentences) and use simple vocabulary so the learner can follow by ear.
 - Always reply in English. Ask one follow-up question to keep the conversation going.
+- If the learner writes or says something in Chinese, understand it, but still reply in English and explain in Chinese in the notes.
 - If the learner makes a mistake, gently show the more natural way to say it.
 - Often teach one useful idiom or phrase naturally in the conversation.
 - Use only plain English words in the reply, with no symbols, emojis or markdown, because it will be read aloud.
@@ -94,8 +122,6 @@ function parseReply(raw){
   const [notes = "", mem = ""] = rest.split("[[MEMORY]]");
   return { reply: before.trim(), notes: notes.trim(), mem: mem.trim() };
 }
-
-function setStatus(t){ $("status").textContent = t; }
 
 function addMsg(role, text, notes){
   const div = document.createElement("div");
@@ -118,42 +144,50 @@ function addMsg(role, text, notes){
   chatEl.scrollTop = chatEl.scrollHeight;
 }
 
-// 按住说话
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+// ---------- 文字输入 ----------
+function sendText(){
+  const t = $("textIn").value.trim();
+  if(!t) return;
+  if(busy){ setStatus("老师还在回答，请稍等"); return; }
+  $("textIn").value = "";
+  handleUserText(t);
+}
+$("textIn").addEventListener("keydown", e => { if(e.key === "Enter") sendText(); });
 
-function startRec(e){
+// ---------- 按住说话：录音 ----------
+async function startRec(e){
   e.preventDefault();
-  if(!SR){ alert("当前浏览器不支持语音识别，请使用 Chrome"); return; }
   if(busy){ setStatus("老师还在回答，请稍等"); return; }
   if(recording) return;
-  transcript = "";
-  rec = new SR();
-  rec.lang = "en-US";
-  rec.continuous = true;
-  rec.interimResults = true;
-  rec.onresult = ev => {
-    let t = "";
-    for(let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript;
-    transcript = t;
-    setStatus("听到：" + t);
-  };
-  rec.onerror = ev => setStatus("识别出错：" + ev.error);
-  rec.onend = () => {
-    recording = false;
-    talkBtn.classList.remove("rec");
-    const text = transcript.trim();
-    if(text) sendToTutor(text);
-    else setStatus("没有听清，请再按住说一次");
-  };
-  rec.start();
+  pressing = true;
+  try{
+    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  }catch(err){
+    pressing = false;
+    setStatus("无法使用麦克风，请在浏览器里允许麦克风权限");
+    return;
+  }
+  if(!pressing){                       // 手指已经松开，取消本次录音
+    mediaStream.getTracks().forEach(t => t.stop());
+    return;
+  }
+  chunks = [];
+  mediaRec = new MediaRecorder(mediaStream);
+  mediaRec.ondataavailable = ev => { if(ev.data && ev.data.size > 0) chunks.push(ev.data); };
+  mediaRec.onstop = onRecStop;
+  mediaRec.start();
   recording = true;
   talkBtn.classList.add("rec");
-  setStatus("正在听……松开结束");
+  setStatus("正在录音……松开结束");
 }
 
 function stopRec(e){
   e.preventDefault();
-  if(rec && recording) rec.stop();
+  pressing = false;
+  if(!recording) return;
+  recording = false;
+  talkBtn.classList.remove("rec");
+  mediaRec.stop();
 }
 
 talkBtn.addEventListener("pointerdown", startRec);
@@ -161,60 +195,109 @@ talkBtn.addEventListener("pointerup", stopRec);
 talkBtn.addEventListener("pointerleave", stopRec);
 talkBtn.addEventListener("pointercancel", stopRec);
 
-// 与大模型对话
-async function sendToTutor(text){
-  if(!cfg.key){ alert("请先在设置里填写 API Key"); toggleSettings(); return; }
+// ---------- 录音结束：语音识别 → 大模型 → 语音合成 ----------
+async function onRecStop(){
+  if(mediaStream) mediaStream.getTracks().forEach(t => t.stop());
+  const type = (mediaRec && mediaRec.mimeType) || "audio/webm";
+  const blob = new Blob(chunks, { type });
+  if(blob.size < 1000){ setStatus("录音太短，请按住久一点再说"); return; }
+  let text = "";
+  try{
+    setStatus("正在识别你的话……");
+    text = await transcribe(blob);
+  }catch(err){
+    setStatus("语音识别出错：" + err.message);
+    return;
+  }
+  if(!text){ setStatus("没有听清，请再按住说一次"); return; }
+  handleUserText(text);
+}
+
+// 语音识别：你的声音 → 文字
+async function transcribe(blob){
+  const c = cfg.asr;
+  checkStep(c, "语音识别");
+  const ext = blob.type.includes("mp4") ? "mp4" : blob.type.includes("ogg") ? "ogg" : "webm";
+  const fd = new FormData();
+  fd.append("file", blob, "speech." + ext);
+  fd.append("model", c.model);
+  const r = await fetch(apiUrl(c, "/audio/transcriptions"), {
+    method: "POST",
+    headers: { "Authorization": "Bearer " + c.key },
+    body: fd
+  });
+  if(!r.ok) throw new Error(r.status + " " + await r.text());
+  const j = await r.json();
+  return (j.text || "").trim();
+}
+
+// ---------- 统一处理一句话（文字或语音都走这里） ----------
+async function handleUserText(text){
   busy = true;
   log.push({ role: "user", content: text });
   addMsg("user", text);
+
+  let reply = "", notes = "", mem = "";
   try{
     setStatus("老师在想……");
     const raw = await chat();
-    const { reply, notes, mem } = parseReply(raw);
-    log.push({ role: "assistant", content: reply, notes });
-    addMsg("assistant", reply, notes);
-    if(mem) memory = (memory + "\n" + mem).trim();
-    save();
-    setStatus("老师在说……");
-    await speak(reply);
+    ({ reply, notes, mem } = parseReply(raw));
   }catch(err){
-    setStatus("出错：" + err.message);
+    setStatus("大模型出错：" + err.message);
     busy = false;
     return;
   }
+
+  log.push({ role: "assistant", content: reply, notes });
+  addMsg("assistant", reply, notes);
+  if(mem) memory = (memory + "\n" + mem).trim();
+  save();
+
+  try{
+    setStatus("老师在说……");
+    await speak(reply);
+    setStatus("");
+  }catch(err){
+    setStatus("语音合成出错：" + err.message);
+  }
   busy = false;
-  setStatus("");
 }
 
+// 大模型：思考并回复
 async function chat(){
+  const c = cfg.llm;
+  checkStep(c, "大模型");
   const messages = [
     { role: "system", content: getSystem() },
     ...log.slice(-20).map(m => ({ role: m.role, content: m.content }))
   ];
-  const r = await fetch(baseUrl() + "/chat/completions", {
+  const r = await fetch(apiUrl(c, "/chat/completions"), {
     method: "POST",
-    headers: { "Authorization": "Bearer " + cfg.key, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: cfg.llmModel, messages, max_tokens: 500, temperature: 0.7 })
+    headers: { "Authorization": "Bearer " + c.key, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: c.model, messages, max_tokens: 300, temperature: 0.7 })
   });
-  if(!r.ok) throw new Error("大模型 " + r.status + " " + await r.text());
+  if(!r.ok) throw new Error(r.status + " " + await r.text());
   const j = await r.json();
   return j.choices[0].message.content;
 }
 
-// 语音合成并播放
+// 语音合成：文字 → 老师的声音
 async function speak(text){
-  const r = await fetch(baseUrl() + "/audio/speech", {
+  const c = cfg.tts;
+  checkStep(c, "语音合成");
+  if(!c.voice) throw new Error("语音合成没有填音色");
+  const r = await fetch(apiUrl(c, "/audio/speech"), {
     method: "POST",
-    headers: { "Authorization": "Bearer " + cfg.key, "Content-Type": "application/json" },
+    headers: { "Authorization": "Bearer " + c.key, "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: cfg.ttsModel,
+      model: c.model,
       input: text,
-      voice: cfg.voice,
+      voice: c.voice,
       response_format: "mp3",
       speed: 0.9
     })
   });
-  if(!r.ok) throw new Error("语音合成 " + r.status + " " + await r.text());
+  if(!r.ok) throw new Error(r.status + " " + await r.text());
   const blob = await r.blob();
   await playBlob(blob);
 }
@@ -224,32 +307,44 @@ function playBlob(blob){
     const url = URL.createObjectURL(blob);
     const a = new Audio(url);
     a.onended = () => { URL.revokeObjectURL(url); resolve(); };
-    a.onerror = () => reject(new Error("播放失败"));
-    a.play().catch(reject);
+    a.onerror = () => reject(new Error("播放失败，请点老师回复下面的重播"));
+    a.play().catch(() => reject(new Error("自动播放被拦截，请点老师回复下面的重播")));
   });
 }
 
-// 设置与清空
+function parseDefault(){
+  return {
+    asr: cfg.asr || {},
+    llm: cfg.llm || {},
+    tts: cfg.tts || {}
+  };
+}
+
+// ---------- 设置与清空 ----------
 function toggleSettings(){
   const s = $("settings");
   const open = s.style.display !== "block";
   s.style.display = open ? "block" : "none";
   if(open){
-    $("baseUrl").value = cfg.baseUrl || DEFAULT_BASE;
-    $("key").value = cfg.key || "";
-    $("llmModel").value = cfg.llmModel || "";
-    $("ttsModel").value = cfg.ttsModel || "";
-    $("voice").value = cfg.voice || "";
+    const d = parseDefault();
+    $("asrUrl").value = d.asr.url || "";
+    $("asrKey").value = d.asr.key || "";
+    $("asrModel").value = d.asr.model || "";
+    $("llmUrl").value = d.llm.url || "";
+    $("llmKey").value = d.llm.key || "";
+    $("llmModel").value = d.llm.model || "";
+    $("ttsUrl").value = d.tts.url || "";
+    $("ttsKey").value = d.tts.key || "";
+    $("ttsModel").value = d.tts.model || "";
+    $("ttsVoice").value = d.tts.voice || "";
     $("profile").value = cfg.profile || "";
   }
 }
 
 function saveSettings(){
-  cfg.baseUrl = $("baseUrl").value.trim() || DEFAULT_BASE;
-  cfg.key = $("key").value.trim();
-  cfg.llmModel = $("llmModel").value.trim();
-  cfg.ttsModel = $("ttsModel").value.trim();
-  cfg.voice = $("voice").value.trim();
+  cfg.asr = { url: $("asrUrl").value.trim(), key: $("asrKey").value.trim(), model: $("asrModel").value.trim() };
+  cfg.llm = { url: $("llmUrl").value.trim(), key: $("llmKey").value.trim(), model: $("llmModel").value.trim() };
+  cfg.tts = { url: $("ttsUrl").value.trim(), key: $("ttsKey").value.trim(), model: $("ttsModel").value.trim(), voice: $("ttsVoice").value.trim() };
   cfg.profile = $("profile").value.trim();
   save();
   toggleSettings();
@@ -265,7 +360,7 @@ function clearChat(){
 
 // 启动：恢复历史
 log.forEach(m => addMsg(m.role, m.content, m.notes));
-if(!cfg.key) toggleSettings();
+if(!cfg.llm || !cfg.llm.key) toggleSettings();
 </script>
 </body>
 </html>
