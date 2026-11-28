@@ -31,10 +31,13 @@ header button{font-size:14px;padding:6px 10px}
 </header>
 
 <div id="settings">
-  <label>硅基流动 API Key<input id="key" type="password" placeholder="sk-..."></label>
-  <label>大模型名称<input id="llmModel" placeholder="在硅基流动控制台复制模型名"></label>
-  <label>语音合成模型<input id="ttsModel" placeholder="在控制台语音合成分类中复制"></label>
-  <label>音色<input id="voice" placeholder="在控制台对应模型的音色列表中复制"></label>
+  <label>接口地址（默认硅基流动，换平台请改这里）
+    <input id="baseUrl" placeholder="https://api.siliconflow.cn/v1">
+  </label>
+  <label>API Key<input id="key" type="password" placeholder="sk-..."></label>
+  <label>大模型名称<input id="llmModel" placeholder="在平台控制台复制模型名"></label>
+  <label>语音合成模型<input id="ttsModel" placeholder="在平台控制台复制语音模型名"></label>
+  <label>音色<input id="voice" placeholder="在对应模型的音色列表中复制"></label>
   <label>学习档案（告诉老师你的水平和目标）<textarea id="profile" rows="3" placeholder="例如：初学者，想学日常和工作中的地道英语"></textarea></label>
   <button onclick="saveSettings()" style="margin-top:10px;padding:8px 14px">保存</button>
 </div>
@@ -47,14 +50,18 @@ header button{font-size:14px;padding:6px 10px}
 </div>
 
 <script>
-const BASE = "https://api.siliconflow.cn/v1";
+const DEFAULT_BASE = "https://api.siliconflow.cn/v1";
 const $ = id => document.getElementById(id);
 const chatEl = $("chat"), talkBtn = $("talk");
 
 let cfg = JSON.parse(localStorage.getItem("tutor_cfg") || "{}");
-let log = JSON.parse(localStorage.getItem("tutor_log") || "[]");   // [{role, content, notes}]
-let memory = localStorage.getItem("tutor_memory") || "";            // 老师记下的长期要点
+let log = JSON.parse(localStorage.getItem("tutor_log") || "[]");
+let memory = localStorage.getItem("tutor_memory") || "";
 let busy = false, recording = false, rec = null, transcript = "";
+
+function baseUrl(){
+  return (cfg.baseUrl || DEFAULT_BASE).replace(/\/+$/, "");
+}
 
 function save(){
   localStorage.setItem("tutor_cfg", JSON.stringify(cfg));
@@ -111,7 +118,7 @@ function addMsg(role, text, notes){
   chatEl.scrollTop = chatEl.scrollHeight;
 }
 
-// ---------- 按住说话 ----------
+// 按住说话
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
 function startRec(e){
@@ -154,7 +161,7 @@ talkBtn.addEventListener("pointerup", stopRec);
 talkBtn.addEventListener("pointerleave", stopRec);
 talkBtn.addEventListener("pointercancel", stopRec);
 
-// ---------- 与大模型对话 ----------
+// 与大模型对话
 async function sendToTutor(text){
   if(!cfg.key){ alert("请先在设置里填写 API Key"); toggleSettings(); return; }
   busy = true;
@@ -184,7 +191,7 @@ async function chat(){
     { role: "system", content: getSystem() },
     ...log.slice(-20).map(m => ({ role: m.role, content: m.content }))
   ];
-  const r = await fetch(BASE + "/chat/completions", {
+  const r = await fetch(baseUrl() + "/chat/completions", {
     method: "POST",
     headers: { "Authorization": "Bearer " + cfg.key, "Content-Type": "application/json" },
     body: JSON.stringify({ model: cfg.llmModel, messages, max_tokens: 500, temperature: 0.7 })
@@ -194,9 +201,9 @@ async function chat(){
   return j.choices[0].message.content;
 }
 
-// ---------- 语音合成并播放 ----------
+// 语音合成并播放
 async function speak(text){
-  const r = await fetch(BASE + "/audio/speech", {
+  const r = await fetch(baseUrl() + "/audio/speech", {
     method: "POST",
     headers: { "Authorization": "Bearer " + cfg.key, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -222,12 +229,13 @@ function playBlob(blob){
   });
 }
 
-// ---------- 设置与清空 ----------
+// 设置与清空
 function toggleSettings(){
   const s = $("settings");
   const open = s.style.display !== "block";
   s.style.display = open ? "block" : "none";
   if(open){
+    $("baseUrl").value = cfg.baseUrl || DEFAULT_BASE;
     $("key").value = cfg.key || "";
     $("llmModel").value = cfg.llmModel || "";
     $("ttsModel").value = cfg.ttsModel || "";
@@ -237,6 +245,7 @@ function toggleSettings(){
 }
 
 function saveSettings(){
+  cfg.baseUrl = $("baseUrl").value.trim() || DEFAULT_BASE;
   cfg.key = $("key").value.trim();
   cfg.llmModel = $("llmModel").value.trim();
   cfg.ttsModel = $("ttsModel").value.trim();
@@ -254,7 +263,7 @@ function clearChat(){
   save();
 }
 
-// ---------- 启动：恢复历史 ----------
+// 启动：恢复历史
 log.forEach(m => addMsg(m.role, m.content, m.notes));
 if(!cfg.key) toggleSettings();
 </script>
